@@ -1,0 +1,33 @@
+[build-system]
+requires = ["scikit-build-core>=1.1", "pybind11>=2.13.6"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "ResidueComp"
+version = "0.1.0"
+description = "Exact pair counting and sparse search for amino acid compositions"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23"]
+classifiers = [
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+wheel.packages = ["residuecomp"]
+build-dir = "build/scikit/{state}/{wheel_tag}/{build_type}"
+editable.mode = "redirect"
+editable.rebuild = false
+editable.rebuild-dir = "build/scikit-install/{wheel_tag}/{build_type}"
+editable.verbose = false
+sdist.inclusion-mode = "explicit"
+sdist.include = [
+    "CMakeLists.txt", "README.md", "pyproject.toml", "residuecomp/*.py",
+    "include/rescomp/*.hpp", "src/*.hpp", "src/*.cpp", "benchmarks/rescomp_benchmark.cpp",
+    "doc/algorithm.md", "benchmarks/README.md", "benchmarks/report.md",
+    "benchmarks/run_prefix_benchmarks.sh",
+]
+sdist.exclude = ["build/**", "dist/**", "wheelhouse/**", "**/__pycache__/**"]
