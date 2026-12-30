@@ -15,6 +15,11 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 
+[project.urls]
+Repository = "https://github.com/Moloch0/ResidueComp"
+Documentation = "https://github.com/Moloch0/ResidueComp#readme"
+Issues = "https://github.com/Moloch0/ResidueComp/issues"
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 wheel.packages = ["residuecomp"]

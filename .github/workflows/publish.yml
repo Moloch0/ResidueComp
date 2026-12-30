@@ -1,0 +1,200 @@
+name: Publish to PyPI
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: 'Build and retain distributions without uploading them to PyPI'
+        type: boolean
+        default: true
+
+concurrency:
+  group: publish-residuecomp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      project: ${{ steps.check.outputs.project }}
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - name: Check tag, project and PyPI version
+        id: check
+        shell: python
+        run: |
+          import os, re, tomllib
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          metadata = tomllib.loads(Path('pyproject.toml').read_text())['project']
+          project = re.sub(r'[-_.]+', '-', metadata['name']).lower()
+          version = metadata['version']
+          if project != 'residuecomp' or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', version):
+              raise SystemExit('Unexpected project or release version')
+          if os.environ['GITHUB_REF'] not in ('refs/heads/main', f'refs/tags/v{version}'):
+              raise SystemExit('Use main or a tag matching the version in pyproject.toml')
+          try:
+              with urlopen(f'https://pypi.org/pypi/{project}/{version}/json', timeout=20) as r:
+                  status = r.status
+          except HTTPError as exc:
+              status = exc.code
+          if status not in (200, 404):
+              raise SystemExit(f'Unexpected HTTP {status} from PyPI')
+          print(f'PyPI {project} {version} returned HTTP {status}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'project={project}', file=out)
+              print(f'version={version}', file=out)
+              print('publish=' + ('true' if status == 404 else 'false'), file=out)
+
+  build-distributions:
+    needs: check-release
+    if: needs.check-release.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CIBW_BUILD: >-
+        cp310-manylinux_x86_64 cp311-manylinux_x86_64 cp312-manylinux_x86_64
+        cp313-manylinux_x86_64 cp314-manylinux_x86_64 cp315-manylinux_x86_64
+      CIBW_MANYLINUX_X86_64_IMAGE: manylinux2014
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+      - name: Build sdist and Linux wheels from that sdist
+        run: |
+          python -m pip install 'build>=1.2,<2' 'cibuildwheel==4.3.5'
+          python -m build --sdist --outdir release/dist
+          python -m cibuildwheel --platform linux --output-dir release/dist release/dist/*.tar.gz
+      - name: Freeze the complete release manifest
+        shell: python
+        env:
+          PROJECT: ${{ needs.check-release.outputs.project }}
+          VERSION: ${{ needs.check-release.outputs.version }}
+        run: |
+          import hashlib, os
+          from pathlib import Path
+
+          prefix = f"{os.environ['PROJECT']}-{os.environ['VERSION']}"
+          files = sorted(Path('release/dist').iterdir())
+          abis = [item.split('-')[0] for item in os.environ['CIBW_BUILD'].split()]
+          patterns = [f'{prefix}.tar.gz'] + [f'{prefix}-{abi}-{abi}-*manylinux*x86_64.whl' for abi in abis]
+          if len(files) != len(patterns) or any(sum(f.match(p) for f in files) != 1 for p in patterns):
+              raise SystemExit(f'Incomplete or unexpected release contents: {files}')
+          with Path('release/manifest.tsv').open('w') as out:
+              for f in files:
+                  digest = hashlib.sha256(f.read_bytes()).hexdigest()
+                  print(f'{f.name}\t{f.stat().st_size}\t{digest}', file=out)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ needs.check-release.outputs.version }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [check-release, build-distributions]
+    if: needs.check-release.outputs.publish == 'true' && (github.event_name == 'push' || inputs.build_only == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/${{ needs.check-release.outputs.project }}/
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ needs.check-release.outputs.version }}
+          path: release
+      - name: Recheck manifest and version before upload
+        shell: python
+        env:
+          PROJECT: ${{ needs.check-release.outputs.project }}
+          VERSION: ${{ needs.check-release.outputs.version }}
+        run: |
+          import hashlib, os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          expected = Path('release/manifest.tsv').read_text().splitlines()
+          actual = [f'{p.name}\t{p.stat().st_size}\t{hashlib.sha256(p.read_bytes()).hexdigest()}'
+                    for p in sorted(Path('release/dist').iterdir())]
+          if not expected or actual != expected:
+              raise SystemExit('Downloaded files differ from the release manifest')
+          url = f"https://pypi.org/pypi/{os.environ['PROJECT']}/{os.environ['VERSION']}/json"
+          try:
+              with urlopen(url, timeout=20) as r:
+                  raise SystemExit(f'Upload blocked, PyPI returned HTTP {r.status}')
+          except HTTPError as exc:
+              if exc.code != 404:
+                  raise
+      - name: Upload to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: release/dist/
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
+  verify:
+    needs: [check-release, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ needs.check-release.outputs.version }}
+          path: release
+      - name: Compare PyPI file names, sizes and SHA256 with the manifest
+        shell: python
+        env:
+          PROJECT: ${{ needs.check-release.outputs.project }}
+          VERSION: ${{ needs.check-release.outputs.version }}
+        run: |
+          import json, os, time
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.request import urlopen
+
+          expected = {}
+          for line in Path('release/manifest.tsv').read_text().splitlines():
+              name, size, sha = line.split('\t')
+              expected[name] = (int(size), sha)
+          url = f"https://pypi.org/pypi/{os.environ['PROJECT']}/{os.environ['VERSION']}/json"
+          missing = set(expected)
+          for delay in (0, 2, 4, 8, 16, 30, 30, 30):
+              time.sleep(delay)
+              try:
+                  with urlopen(url, timeout=20) as r:
+                      files = json.load(r)['urls']
+              except HTTPError as exc:
+                  if exc.code != 404:
+                      raise
+                  continue
+              except (URLError, TimeoutError):
+                  continue
+              actual = {f['filename']: (f['size'], f['digests']['sha256']) for f in files}
+              for name, info in actual.items():
+                  if expected.get(name) != info:
+                      raise SystemExit(f'Unexpected file or digest mismatch on PyPI: {name}')
+              missing = expected.keys() - actual.keys()
+              if not missing:
+                  print(f'Verified all {len(expected)} distributions on PyPI')
+                  break
+          else:
+              raise SystemExit(f'Could not verify PyPI files: {sorted(missing)}')
