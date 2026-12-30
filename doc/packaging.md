@@ -1,6 +1,19 @@
 # ResidueComp 构建与分发
 
-`pyproject.toml` 管理发行名、版本、Python 依赖及源码包清单。`scikit-build-core` 打包 `residuecomp/`，CMake 安装 `residuecomp._core`，独立的 `rescomp_benchmark` 只用于 C++ 开发。Python wheel 默认不构建命令行程序。构建步骤从项目根目录执行，导入检查从源码树外执行。
+`pyproject.toml` 管理发行名、动态版本规则、Python 依赖及源码包清单。`scikit-build-core` 打包 `residuecomp/`，CMake 安装 `residuecomp._core`，独立的 `rescomp_benchmark` 只用于 C++ 开发。Python wheel 默认不构建命令行程序。构建步骤从项目根目录执行，导入检查从源码树外执行。
+
+## 自动日历版本与正式发布
+
+`tools/calver.py` 按北京时间生成 `YYYY.M.D`，同日已有发布标签时生成 `.1`、`.2` 等后缀。`setuptools-scm` 从标签解析版本，源码包的 `PKG-INFO` 固定同一个版本，构建 wheel 时无需 Git 历史。发布前在已推送的干净提交上执行以下命令。
+
+```bash
+git fetch origin --tags
+version=$(python tools/calver.py)
+git tag "v$version"
+git push origin "refs/tags/v$version"
+```
+
+推送版本标签会触发 `.github/workflows/publish.yml`。工作流核对标签和动态版本，只在正式 PyPI 明确返回该版本不存在时构建。上传前后分别核对文件名、大小和 SHA256。手动运行须选择对应标签，默认只构建。
 
 ## 普通构建
 
@@ -14,7 +27,7 @@ python -m build
 
 ## Linux x86-64 二进制包
 
-此次 `0.1.0` 构建使用 CPython 3.12、GCC 13.3、CMake 3.29.4、Ninja、scikit-build-core 1.2.1 和 pybind11 3.1.0。使用 glibc 2.17 兼容工具链，静态链接 libstdc++，隐藏静态库符号，通过 `auditwheel` 把 `libgomp` 放入 wheel。以下命令假定 `CXX` 是已配置的 GNU C++ 编译器，环境中已有 `build`、`auditwheel` 和 `patchelf`。使用干净的产物目录，避免通配符选中旧版本。构建环境的编译选项中应移除 `-march=native` 等本机限定参数。
+首次本地构建使用 CPython 3.12、GCC 13.3、CMake 3.29.4、Ninja、scikit-build-core 1.2.1 和 pybind11 3.1.0。使用 glibc 2.17 兼容工具链，静态链接 libstdc++，隐藏静态库符号，通过 `auditwheel` 把 `libgomp` 放入 wheel。以下命令假定 `CXX` 是已配置的 GNU C++ 编译器，环境中已有 `build`、`auditwheel` 和 `patchelf`。使用干净的产物目录，避免通配符选中旧版本。构建环境的编译选项中应移除 `-march=native` 等本机限定参数。
 
 ```bash
 LDFLAGS='-static-libstdc++ -Wl,--exclude-libs,ALL' python -m build

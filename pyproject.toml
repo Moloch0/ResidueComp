@@ -1,10 +1,10 @@
 [build-system]
-requires = ["scikit-build-core>=1.1", "pybind11>=2.13.6"]
+requires = ["scikit-build-core>=1.1", "pybind11>=2.13.6", "setuptools-scm>=9.2"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "ResidueComp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Exact pair counting and sparse search for amino acid compositions"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,6 +20,16 @@ Repository = "https://github.com/Moloch0/ResidueComp"
 Documentation = "https://github.com/Moloch0/ResidueComp#readme"
 Issues = "https://github.com/Moloch0/ResidueComp/issues"
 
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.setuptools_scm"
+
+[tool.setuptools_scm]
+version_scheme = "calver-by-date"
+
+[tool.setuptools_scm.tag]
+prefix = "v"
+strict = true
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 wheel.packages = ["residuecomp"]
@@ -32,7 +42,7 @@ sdist.inclusion-mode = "explicit"
 sdist.include = [
     "CMakeLists.txt", "README.md", "pyproject.toml", "residuecomp/*.py",
     "include/rescomp/*.hpp", "src/*.hpp", "src/*.cpp", "benchmarks/rescomp_benchmark.cpp",
-    "doc/algorithm.md", "benchmarks/README.md", "benchmarks/report.md",
+    "tools/calver.py", "doc/packaging.md", "doc/algorithm.md", "benchmarks/README.md", "benchmarks/report.md",
     "benchmarks/run_prefix_benchmarks.sh",
 ]
 sdist.exclude = ["build/**", "dist/**", "wheelhouse/**", "**/__pycache__/**"]

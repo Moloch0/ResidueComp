@@ -28,26 +28,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Install the project version resolver
+        run: python -m pip install 'setuptools-scm>=9.2'
       - name: Check tag, project and PyPI version
         id: check
         shell: python
         run: |
-          import os, re, tomllib
+          import os, re, subprocess, sys, tomllib
+          from datetime import date
           from pathlib import Path
           from urllib.error import HTTPError
           from urllib.request import urlopen
 
           metadata = tomllib.loads(Path('pyproject.toml').read_text())['project']
           project = re.sub(r'[-_.]+', '-', metadata['name']).lower()
-          version = metadata['version']
-          if project != 'residuecomp' or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', version):
+          version = subprocess.check_output(
+              [sys.executable, '-m', 'setuptools_scm'], text=True
+          ).strip()
+          if project != 'residuecomp' or not re.fullmatch(r'\d{4}\.\d{1,2}\.\d{1,2}(?:\.[1-9]\d*)?', version):
               raise SystemExit('Unexpected project or release version')
-          if os.environ['GITHUB_REF'] not in ('refs/heads/main', f'refs/tags/v{version}'):
-              raise SystemExit('Use main or a tag matching the version in pyproject.toml')
+          date(*map(int, version.split('.')[:3]))
+          if os.environ['GITHUB_REF'] != f'refs/tags/v{version}':
+              raise SystemExit('Select the CalVer tag matching the resolved project version')
           try:
               with urlopen(f'https://pypi.org/pypi/{project}/{version}/json', timeout=20) as r:
                   status = r.status
@@ -74,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
